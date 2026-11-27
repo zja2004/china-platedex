@@ -1,23 +1,283 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>中国地图车牌号查询</title>
+    <title>中国车牌全图鉴 · 全国地级市交互地图与点亮收集系统</title>
     <link rel="stylesheet" href="style.css">
-    <!-- 引入 ECharts -->
-    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <script src="vendor/echarts.min.js"></script>
 </head>
 <body>
-    <div class="container">
-        <h1>中国地图车牌号查询系统</h1>
-        <div class="info-panel">
-            <p>点击地图上的任意城市查看车牌号</p>
+    <div class="app-shell">
+        <!-- 顶部导航栏 -->
+        <header class="topbar">
+            <div class="brand" id="brandReset" title="回到全国全景">
+                <div class="brand-plate">
+                    <span class="brand-plate-dot"></span>
+                    <span>中国·车牌图鉴</span>
+                </div>
+                <div class="brand-meta">
+                    <h1>中国车牌全图鉴</h1>
+                    <p>370 个地级/省直辖单元 · GA36 现行标准</p>
+                </div>
+            </div>
+
+            <!-- 三大模式切换 -->
+            <nav class="mode-tabs" role="tablist" aria-label="功能模式">
+                <button class="mode-tab active" data-mode="explore" role="tab" aria-selected="true">
+                    <span class="tab-icon">🗺️</span>
+                    <span>探索速查</span>
+                </button>
+                <button class="mode-tab" data-mode="collect" role="tab" aria-selected="false">
+                    <span class="tab-icon">⚡</span>
+                    <span>点亮图鉴</span>
+                    <span class="tab-badge" id="litCountBadge">0</span>
+                </button>
+                <button class="mode-tab" data-mode="quiz" role="tab" aria-selected="false">
+                    <span class="tab-icon">🎯</span>
+                    <span>猜牌挑战</span>
+                </button>
+            </nav>
+
+            <!-- 全局搜索与工具按钮 -->
+            <div class="topbar-actions">
+                <div class="search-wrapper">
+                    <span class="search-icon">🔍</span>
+                    <input
+                        type="text"
+                        id="globalSearch"
+                        placeholder="搜车牌 (粤B/川V/琼G) 或城市..."
+                        autocomplete="off"
+                    >
+                    <kbd class="search-kbd">/</kbd>
+                    <div class="search-dropdown" id="searchDropdown"></div>
+                </div>
+                <button class="action-btn primary-ghost" id="btnOpenPoster" title="生成点亮分享海报">
+                    <span>📸</span>
+                    <span class="btn-label">生成海报</span>
+                </button>
+                <button class="action-btn icon-only" id="btnThemeToggle" title="切换日间/夜航主题" aria-label="切换主题">
+                    🌙
+                </button>
+            </div>
+        </header>
+
+        <!-- 34 省级行政区简称快捷筛选条 -->
+        <div class="province-ribbon" id="provinceRibbon">
+            <button class="prov-pill active" data-prov="ALL">全国全景</button>
+            <!-- 由 app.js 动态渲染 34 个省级简称按钮 -->
         </div>
-        <div id="map"></div>
-        <div id="tooltip" class="tooltip"></div>
+
+        <!-- 主体工作区：左侧交互地图 + 右侧多功能面板 -->
+        <main class="workspace">
+            <section class="map-stage">
+                <div id="mapCanvas" class="map-canvas"></div>
+
+                <!-- 地图左上角面包屑与返回全国 -->
+                <div class="map-hud-top">
+                    <div class="map-breadcrumb" id="mapBreadcrumb">
+                        <span class="crumb-root">🇨🇳 全国市级全景</span>
+                    </div>
+                    <button class="hud-back-btn hidden" id="btnBackNational">
+                        ← 返回全国全景
+                    </button>
+                </div>
+
+                <!-- 地图右上角图例 / 状态胶囊 -->
+                <div class="map-hud-right" id="mapStatusPill">
+                    <span id="mapModeHint">滚轮缩放 · 点击城市查看车牌 · 双击空白回全国</span>
+                </div>
+
+                <!-- 地图左下角稀有度/收集图例 -->
+                <div class="map-legend" id="mapLegend"></div>
+
+                <!-- 地图右下角控制按钮 -->
+                <div class="map-controls">
+                    <button class="ctrl-btn" id="btnToggleLabels" title="显示/隐藏地图车牌文字">牌号标注</button>
+                    <button class="ctrl-btn" id="btnZoomIn" title="放大地图">＋</button>
+                    <button class="ctrl-btn" id="btnZoomOut" title="缩小地图">－</button>
+                    <button class="ctrl-btn" id="btnResetZoom" title="复位视角">⟲</button>
+                </div>
+
+                <!-- 地图加载遮罩 -->
+                <div class="map-loading" id="mapLoading">
+                    <div class="spinner"></div>
+                    <p>正在加载全国 370 城市矢量边界...</p>
+                </div>
+            </section>
+
+            <!-- 右侧侧边栏（随模式切换内容） -->
+            <aside class="sidebar">
+                <!-- 面板 1：探索速查模式 -->
+                <div class="panel active" id="panelExplore">
+                    <!-- 虚拟车牌拨号盘 -->
+                    <div class="card compact-card">
+                        <div class="card-header">
+                            <h3>⌨️ 街头车牌速查键盘</h3>
+                            <span class="muted-hint">点选简称+字母秒查归属地</span>
+                        </div>
+                        <div class="plate-dialer">
+                            <div class="dialer-current">
+                                <span class="dialer-prov" id="dialerProvText">粤</span>
+                                <span class="dialer-dot">·</span>
+                                <span class="dialer-letter" id="dialerLetterText">B</span>
+                                <span class="dialer-city" id="dialerResultText">深圳市</span>
+                            </div>
+                            <div class="letter-grid" id="letterGrid"></div>
+                        </div>
+                    </div>
+
+                    <!-- 当前选中城市与仿真车牌卡片 -->
+                    <div class="card detail-card" id="cityDetailCard">
+                        <!-- 由 app.js 渲染仿真车牌、稀有度、多代号、冷知识与点亮按钮 -->
+                    </div>
+
+                    <!-- 当前省份车牌完整序列列表 -->
+                    <div class="card list-card">
+                        <div class="card-header">
+                            <h3 id="provListTitle">📋 本省车牌序列</h3>
+                            <span class="badge-subtle" id="provListCount"></span>
+                        </div>
+                        <p class="prov-rule-note" id="provRuleNote"></p>
+                        <div class="plate-list" id="provPlateList"></div>
+                    </div>
+                </div>
+
+                <!-- 面板 2：点亮收集图鉴模式 -->
+                <div class="panel" id="panelCollect">
+                    <div class="card stats-hero-card">
+                        <div class="stats-top">
+                            <div>
+                                <div class="stats-subtitle">全国城市车牌解锁进度</div>
+                                <div class="stats-big-num">
+                                    <span id="statLitCities">0</span>
+                                    <small>/ <span id="statTotalCities">370</span></small>
+                                </div>
+                            </div>
+                            <div class="stats-ring-box">
+                                <span class="stats-pct" id="statLitPct">0.0%</span>
+                                <span class="stats-prov-sub">覆盖 <strong id="statLitProvs">0</strong>/34 省区</span>
+                            </div>
+                        </div>
+                        <div class="progress-track">
+                            <div class="progress-fill" id="statProgressBar" style="width: 0%"></div>
+                        </div>
+                        <div class="rarity-counters" id="rarityCounters"></div>
+                        <div class="collect-actions">
+                            <button class="btn-solid" id="btnPosterFromCollect">📸 生成我的点亮海报</button>
+                            <button class="btn-outline" id="btnExportData" title="导出 JSON 存档">导出备份</button>
+                            <button class="btn-outline" id="btnImportData" title="导入 JSON 存档">导入</button>
+                            <input type="file" id="importFileInput" accept=".json" hidden>
+                        </div>
+                    </div>
+
+                    <!-- 成就徽章墙 -->
+                    <div class="card compact-card">
+                        <div class="card-header">
+                            <h3>🏅 收集成就徽章</h3>
+                            <span class="badge-subtle" id="achProgressText">0 / 12</span>
+                        </div>
+                        <div class="ach-grid" id="achGrid"></div>
+                    </div>
+
+                    <!-- 图鉴筛选列表 -->
+                    <div class="card list-card">
+                        <div class="card-header">
+                            <h3>📒 车牌收集册</h3>
+                            <div class="filter-chips" id="pokedexFilters">
+                                <button class="chip active" data-filter="lit">已点亮</button>
+                                <button class="chip" data-filter="unlit">未解锁</button>
+                                <button class="chip" data-filter="SSR">SSR神牌</button>
+                                <button class="chip" data-filter="all">全部</button>
+                            </div>
+                        </div>
+                        <div class="plate-list" id="pokedexList"></div>
+                    </div>
+                </div>
+
+                <!-- 面板 3：车牌猜猜乐挑战模式 -->
+                <div class="panel" id="panelQuiz">
+                    <div class="card quiz-card">
+                        <div class="quiz-header-row">
+                            <div class="quiz-mode-switch">
+                                <button class="chip active" data-qmode="choice">四选一竞速</button>
+                                <button class="chip" data-qmode="map">地图盲点定位</button>
+                            </div>
+                            <select id="quizDifficulty" class="quiz-select" aria-label="难度选择">
+                                <option value="all">全题库随机</option>
+                                <option value="common">常见省会/主力城</option>
+                                <option value="hard">硬核边疆/稀有牌</option>
+                            </select>
+                        </div>
+
+                        <div class="quiz-scoreboard">
+                            <div class="score-item">
+                                <span class="score-label">得分</span>
+                                <strong id="quizScore">0</strong>
+                            </div>
+                            <div class="score-item">
+                                <span class="score-label">连对 🔥</span>
+                                <strong id="quizStreak">0</strong>
+                            </div>
+                            <div class="score-item">
+                                <span class="score-label">准确率</span>
+                                <strong id="quizAcc">—</strong>
+                            </div>
+                        </div>
+
+                        <div class="quiz-stage">
+                            <p class="quiz-prompt" id="quizPromptText">这块车牌属于哪座城市/地区？</p>
+                            <div id="quizPlateMount" class="quiz-plate-mount"></div>
+                        </div>
+
+                        <!-- 四选一选项区 -->
+                        <div class="quiz-options" id="quizOptions"></div>
+
+                        <!-- 盲点地图提示区 -->
+                        <div class="quiz-map-instruction hidden" id="quizMapHint">
+                            👆 请直接在左侧中国地图上<strong>点击</strong>该车牌所属的城市区域！
+                        </div>
+
+                        <!-- 答题解析反馈 -->
+                        <div class="quiz-feedback hidden" id="quizFeedback"></div>
+
+                        <div class="quiz-footer">
+                            <button class="btn-solid full-width" id="btnNextQuestion">下一题 (Space)</button>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+        </main>
     </div>
-    <script src="data.js?v=2"></script>
-    <script src="app.js?v=2"></script>
+
+    <!-- 海报预览与下载弹窗 -->
+    <div class="modal-backdrop hidden" id="posterModal">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <h3>📸 我的中国车牌点亮图鉴海报</h3>
+                <button class="modal-close" id="btnClosePoster" aria-label="关闭">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="poster-controls">
+                    <label for="posterNickname">署名昵称：</label>
+                    <input type="text" id="posterNickname" placeholder="街头车牌观察员" maxlength="16" value="街头车牌观察员">
+                    <button class="btn-outline btn-sm" id="btnRefreshPoster">刷新预览</button>
+                </div>
+                <div class="poster-canvas-wrap">
+                    <canvas id="posterCanvas" width="900" height="1200"></canvas>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-outline" id="btnCancelPoster">关闭</button>
+                <button class="btn-solid" id="btnDownloadPoster">⬇️ 下载高清 PNG 海报</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 轻量 Toast 提示 -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script src="data.js"></script>
+    <script src="app.js"></script>
 </body>
 </html>

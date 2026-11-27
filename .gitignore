@@ -3,9 +3,10 @@
 Thumbs.db
 desktop.ini
 
-# IDE 配置文件
+# IDE 与 AI 助手配置
 .vscode/
 .idea/
+.claude/
 *.sublime-project
 *.sublime-workspace
 
