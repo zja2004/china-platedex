@@ -24,6 +24,8 @@
     // 构建代码反查索引：code -> [cityEntry, ...] 与特殊车牌索引
     const CODE_INDEX = {};
     const ALL_CITIES = Object.values(window.CITY_PLATE_DB);
+    // 跨平台确定性排序的 370 城市键表（用于 370-bit 位图压缩短链编解码）
+    const SORTED_CITY_NAMES = Object.keys(window.CITY_PLATE_DB).sort((a, b) => (a < b ? -1 : (a > b ? 1 : 0)));
     ALL_CITIES.forEach((city) => {
         city.codes.forEach((c) => {
             const norm = c.toUpperCase();
@@ -48,7 +50,10 @@
         labelMode: 'auto',            // 'auto' | 'on' | 'off'
         currentZoom: 1.15,
         pokedexFilter: 'lit',
-        litRecords: {},               // { [cityName]: { ts, note, code } }
+        litRecords: {},               // 当前展示的点亮记录 { [cityName]: { ts, note, code } }
+        ownLitRecords: null,          // 当处于好友分享预览态时暂存本机真实记录
+        sharedPreview: null,          // null 或 { nick: string }
+        deferredInstallPrompt: null,
         geoJson: null,
         chart: null,
         quiz: {
@@ -79,6 +84,7 @@
     }
 
     function saveStorage() {
+        if (state.sharedPreview) return; // 预览他人分享链接时绝不覆盖本机存档
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify({
                 version: 2,
@@ -87,6 +93,117 @@
             }));
         } catch (e) {
             console.warn('保存存档失败:', e);
+        }
+    }
+
+    // ---------------- 370-bit 位图短链编码与解码（仅 63 个字符装下全国点亮状态） ----------------
+    function encodeBitmapShareUrl(records, nickname) {
+        const byteLen = Math.ceil(SORTED_CITY_NAMES.length / 8); // 47 bytes
+        const bytes = new Uint8Array(byteLen);
+        for (let i = 0; i < SORTED_CITY_NAMES.length; i++) {
+            if (records[SORTED_CITY_NAMES[i]]) {
+                bytes[i >> 3] |= (1 << (i & 7));
+            }
+        }
+        let binary = '';
+        for (let j = 0; j < bytes.length; j++) {
+            binary += String.fromCharCode(bytes[j]);
+        }
+        const b64 = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        const base = window.location.href.split('#')[0];
+        const cleanNick = (nickname || '').trim();
+        const nickParam = cleanNick && cleanNick !== '街头车牌观察员'
+            ? `&n=${encodeURIComponent(cleanNick)}`
+            : '';
+        return `${base}#s=${b64}${nickParam}`;
+    }
+
+    function decodeBitmapFromHash(hashStr) {
+        if (!hashStr || hashStr.length < 4) return null;
+        const raw = hashStr.startsWith('#') ? hashStr.slice(1) : hashStr;
+        const params = new URLSearchParams(raw);
+        const s = params.get('s');
+        if (!s) return null;
+        try {
+            let b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+            while (b64.length % 4 !== 0) b64 += '=';
+            const binary = atob(b64);
+            const records = {};
+            const now = Date.now();
+            for (let i = 0; i < SORTED_CITY_NAMES.length; i++) {
+                const byteIdx = i >> 3;
+                if (byteIdx < binary.length && (binary.charCodeAt(byteIdx) & (1 << (i & 7))) !== 0) {
+                    const cname = SORTED_CITY_NAMES[i];
+                    records[cname] = {
+                        ts: now,
+                        code: window.CITY_PLATE_DB[cname].primary,
+                        note: ''
+                    };
+                }
+            }
+            return {
+                records,
+                nick: (params.get('n') || '好友').slice(0, 20)
+            };
+        } catch (err) {
+            console.warn('解析分享短链失败:', err);
+            return null;
+        }
+    }
+
+    function applyHashShareIfPresent() {
+        const parsed = decodeBitmapFromHash(window.location.hash);
+        const banner = document.getElementById('sharedBanner');
+        const bannerText = document.getElementById('sharedBannerText');
+        if (!parsed) {
+            banner.classList.add('hidden');
+            return false;
+        }
+        if (!state.sharedPreview) {
+            state.ownLitRecords = { ...state.litRecords };
+        }
+        state.sharedPreview = { nick: parsed.nick };
+        state.litRecords = parsed.records;
+        const count = Object.keys(parsed.records).length;
+        bannerText.innerHTML = `👀 正在浏览 <strong>@${escapeHtml(parsed.nick)}</strong> 的车牌点亮版图（已点亮 <strong>${count}</strong> / ${SORTED_CITY_NAMES.length} 城）· 你的本机存档未被修改`;
+        banner.classList.remove('hidden');
+        return true;
+    }
+
+    function exitSharedPreview() {
+        if (!state.sharedPreview) return;
+        state.litRecords = state.ownLitRecords || {};
+        state.ownLitRecords = null;
+        state.sharedPreview = null;
+        document.getElementById('sharedBanner').classList.add('hidden');
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+        updateAllCountersAndViews();
+        showToast('已切回你的本机图鉴');
+    }
+
+    function mergeSharedIntoOwn() {
+        if (!state.sharedPreview) return;
+        const baseOwn = state.ownLitRecords || {};
+        const merged = { ...state.litRecords, ...baseOwn }; // 保留本机已有详细备注
+        state.litRecords = merged;
+        state.ownLitRecords = null;
+        state.sharedPreview = null;
+        document.getElementById('sharedBanner').classList.add('hidden');
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+        saveStorage();
+        updateAllCountersAndViews();
+        showToast(`🎉 合并成功！本机共点亮 ${Object.keys(state.litRecords).length} 座城市`);
+    }
+
+    async function copyShareShortLink() {
+        const nick = document.getElementById('posterNickname')?.value || '';
+        const url = encodeBitmapShareUrl(state.litRecords, nick);
+        const litCount = Object.keys(state.litRecords).length;
+        try {
+            await navigator.clipboard.writeText(url);
+            showToast(`🔗 已复制短链（含 ${litCount} 城点亮数据）！发给好友或手机打开即可浏览/同步`);
+        } catch (err) {
+            window.prompt('复制以下链接分享给好友或在手机打开同步：', url);
         }
     }
 
@@ -732,6 +849,10 @@
 
     // ---------------- 点亮图鉴与成就系统 ----------------
     function toggleLitCity(cityName, code, note) {
+        if (state.sharedPreview) {
+            showToast('当前为好友分享预览态，请先点击顶部「合并到本机」或「切回我的图鉴」');
+            return;
+        }
         const beforeAch = getUnlockedAchievementIds();
         if (state.litRecords[cityName]) {
             delete state.litRecords[cityName];
@@ -1436,6 +1557,37 @@
         document.getElementById('btnRefreshPoster').addEventListener('click', renderSharePoster);
         document.getElementById('posterNickname').addEventListener('input', renderSharePoster);
 
+        // 63字符位图短链分享 & 跨端同步事件
+        document.getElementById('btnCopyShareLink').addEventListener('click', copyShareShortLink);
+        document.getElementById('btnShareLinkFromCollect').addEventListener('click', copyShareShortLink);
+        document.getElementById('btnCopyShareFromPoster').addEventListener('click', copyShareShortLink);
+        document.getElementById('btnExitShared').addEventListener('click', exitSharedPreview);
+        document.getElementById('btnMergeShared').addEventListener('click', mergeSharedIntoOwn);
+        window.addEventListener('hashchange', () => {
+            if (applyHashShareIfPresent()) {
+                switchMode('collect');
+                updateAllCountersAndViews();
+            }
+        });
+
+        // PWA 桌面安装引导
+        const installBtn = document.getElementById('btnInstallPwa');
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            state.deferredInstallPrompt = e;
+            installBtn.classList.remove('hidden');
+        });
+        installBtn.addEventListener('click', async () => {
+            if (!state.deferredInstallPrompt) return;
+            state.deferredInstallPrompt.prompt();
+            const choice = await state.deferredInstallPrompt.userChoice;
+            if (choice.outcome === 'accepted') {
+                installBtn.classList.add('hidden');
+                showToast('🎉 已安装到桌面，地下车库离线也能秒开点亮！');
+            }
+            state.deferredInstallPrompt = null;
+        });
+
         const closePoster = () => document.getElementById('posterModal').classList.add('hidden');
         document.getElementById('btnClosePoster').addEventListener('click', closePoster);
         document.getElementById('btnCancelPoster').addEventListener('click', closePoster);
@@ -1474,11 +1626,24 @@
 
     // ---------------- 启动入口 ----------------
     loadStorage();
+    const enteredSharedMode = applyHashShareIfPresent();
     applyTheme(state.theme);
     renderProvinceRibbon();
     renderExploreSidebar();
     renderCollectSidebar();
     initSearch();
     bindGlobalControls();
+    if (enteredSharedMode) {
+        switchMode('collect');
+    }
     initMap();
+
+    // 注册离线可用 PWA Service Worker
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('./sw.js').catch((err) => {
+                console.warn('SW 注册提示:', err);
+            });
+        });
+    }
 })();

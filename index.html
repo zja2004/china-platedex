@@ -2,8 +2,15 @@
 <html lang="zh-CN" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#1849b6">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="车牌图鉴">
     <title>中国车牌全图鉴 · 全国地级市交互地图与点亮收集系统</title>
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
     <link rel="stylesheet" href="style.css">
     <script src="vendor/echarts.min.js"></script>
 </head>
@@ -52,6 +59,14 @@
                     <kbd class="search-kbd">/</kbd>
                     <div class="search-dropdown" id="searchDropdown"></div>
                 </div>
+                <button class="action-btn hidden" id="btnInstallPwa" title="安装到手机主屏幕/电脑桌面">
+                    <span>📲</span>
+                    <span class="btn-label">安装桌面</span>
+                </button>
+                <button class="action-btn" id="btnCopyShareLink" title="生成63字符位图短链，发给好友炫耀或跨手机同步">
+                    <span>🔗</span>
+                    <span class="btn-label">分享短链</span>
+                </button>
                 <button class="action-btn primary-ghost" id="btnOpenPoster" title="生成点亮分享海报">
                     <span>📸</span>
                     <span class="btn-label">生成海报</span>
@@ -61,6 +76,17 @@
                 </button>
             </div>
         </header>
+
+        <!-- 好友分享链接预览提示横幅（打开 #s=... 短链时自动激活） -->
+        <div class="shared-banner hidden" id="sharedBanner">
+            <div class="shared-banner-text" id="sharedBannerText">
+                👀 正在查看好友分享的车牌点亮版图
+            </div>
+            <div class="shared-banner-actions">
+                <button class="btn-solid btn-sm" id="btnMergeShared" title="将此链接中的点亮记录合并进你的本机存档（适合电脑与手机互传）">📥 合并到本机</button>
+                <button class="btn-outline btn-sm" id="btnExitShared">↩ 切回我的图鉴</button>
+            </div>
+        </div>
 
         <!-- 34 省级行政区简称快捷筛选条 -->
         <div class="province-ribbon" id="provinceRibbon">
@@ -164,8 +190,9 @@
                         </div>
                         <div class="rarity-counters" id="rarityCounters"></div>
                         <div class="collect-actions">
-                            <button class="btn-solid" id="btnPosterFromCollect">📸 生成我的点亮海报</button>
-                            <button class="btn-outline" id="btnExportData" title="导出 JSON 存档">导出备份</button>
+                            <button class="btn-solid" id="btnPosterFromCollect">📸 生成海报</button>
+                            <button class="btn-outline" id="btnShareLinkFromCollect" title="复制63字符位图网址，发给好友或同步到手机">🔗 复制短链</button>
+                            <button class="btn-outline" id="btnExportData" title="导出含备注的完整 JSON 存档">导出</button>
                             <button class="btn-outline" id="btnImportData" title="导入 JSON 存档">导入</button>
                             <input type="file" id="importFileInput" accept=".json" hidden>
                         </div>
@@ -269,6 +296,7 @@
             </div>
             <div class="modal-footer">
                 <button class="btn-outline" id="btnCancelPoster">关闭</button>
+                <button class="btn-outline" id="btnCopyShareFromPoster">🔗 复制同款互动短链</button>
                 <button class="btn-solid" id="btnDownloadPoster">⬇️ 下载高清 PNG 海报</button>
             </div>
         </div>
